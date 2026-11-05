@@ -11,6 +11,7 @@ from backend.ai.prompts import (
     ARCHITECTURE_EXPLANATION_PROMPT,
     FILE_REVIEW_PROMPT,
     REPOSITORY_REVIEW_PROMPT,
+    number_lines,
 )
 
 
@@ -36,7 +37,7 @@ class ClaudeClient:
             language=language,
             score=json.dumps(score, indent=2),
             static_analysis=json.dumps(static_analysis, indent=2)[:12000],
-            content=content[:24000],
+            content=number_lines(content)[:24000],
         )
         return await self._complete_json(prompt, fallback_context="file review")
 

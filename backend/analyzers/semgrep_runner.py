@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -9,6 +10,9 @@ from typing import Any
 
 
 def run_semgrep_on_content(content: str, language: str, display_path: str) -> dict[str, Any]:
+    if importlib.util.find_spec("semgrep") is None:
+        return {"tool": "semgrep", "available": False, "error": "semgrep is not installed", "issues": []}
+
     suffix = Path(display_path).suffix or _suffix_for_language(language)
     with tempfile.TemporaryDirectory(prefix="ai-senior-reviewer-") as temp_dir:
         temp_path = Path(temp_dir) / f"review{suffix}"

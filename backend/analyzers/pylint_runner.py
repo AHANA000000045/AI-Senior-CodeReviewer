@@ -12,7 +12,9 @@ def run_pylint_on_content(content: str, language: str, display_path: str) -> dic
     if language not in {"python", "py"} and not display_path.endswith(".py"):
         return {"tool": "pylint", "skipped": True, "reason": "Pylint only supports Python."}
 
-    with tempfile.TemporaryDirectory(prefix="ai-senior-reviewer-") as temp_dir:
+    # Pylint names __init__.py modules after their folder, so the prefix must be
+    # snake_case or every package file gets a false invalid-name warning.
+    with tempfile.TemporaryDirectory(prefix="ai_senior_reviewer_") as temp_dir:
         temp_path = Path(temp_dir) / (Path(display_path).name or "review.py")
         temp_path.write_text(content, encoding="utf-8")
         cmd = [

@@ -1,3 +1,10 @@
+def number_lines(content: str) -> str:
+    """Prefix each line with its 1-based number so the model can cite exact lines."""
+    lines = content.splitlines()
+    width = len(str(len(lines)))
+    return "\n".join(f"{number:>{width}} | {line}" for number, line in enumerate(lines, start=1))
+
+
 FILE_REVIEW_PROMPT = """
 Return only valid JSON. Do not wrap in Markdown.
 
@@ -11,13 +18,19 @@ Optimization score:
 Static analysis:
 {static_analysis}
 
-Source content:
+Source content (each line is prefixed with its line number and " | "; the prefix is not part of the code):
 {content}
+
+Rules for detected_issues:
+- Report only problems you can point to in the source above.
+- "line" must be the line number where the problem is.
+- "code" must be copied exactly from that line, without the line-number prefix.
+- Issues whose line and code do not match the source are discarded automatically.
 
 Produce this JSON shape:
 {{
   "executive_summary": "short senior-engineer summary",
-  "detected_issues": [{{"severity": "low|medium|high|critical", "title": "...", "explanation": "...", "evidence": "..."}}],
+  "detected_issues": [{{"severity": "low|medium|high|critical", "title": "...", "explanation": "...", "line": 1, "code": "exact code from that line"}}],
   "suggested_improvements": [{{"title": "...", "why": "...", "suggestion": "..."}}],
   "architectural_concerns": ["..."],
   "edge_cases": ["..."],

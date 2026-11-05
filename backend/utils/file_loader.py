@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -60,15 +61,19 @@ def load_prioritized_files(workspace_root: str, max_files: int = 80) -> list[Fil
     matcher = IgnoreMatcher(root)
     candidates: list[tuple[int, Path]] = []
 
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        if matcher.ignored(path) or is_binary_or_generated(path):
-            continue
-        if path.suffix.lower() not in TEXT_EXTENSIONS and path.name.lower() not in {"dockerfile", "makefile"}:
-            continue
-        priority = _priority_for_path(path.relative_to(root))
-        candidates.append((priority, path))
+    # Prune ignored directories in place so os.walk never descends into
+    # node_modules, .venv, .git, etc.
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        dirnames[:] = [name for name in dirnames if not matcher.ignored(current / name)]
+        for filename in filenames:
+            path = current / filename
+            if matcher.ignored(path) or is_binary_or_generated(path):
+                continue
+            if path.suffix.lower() not in TEXT_EXTENSIONS and path.name.lower() not in {"dockerfile", "makefile"}:
+                continue
+            priority = _priority_for_path(path.relative_to(root))
+            candidates.append((priority, path))
 
     selected = [path for _, path in sorted(candidates, key=lambda item: (item[0], str(item[1]).lower()))[:max_files]]
     summaries: list[FileSummary] = []

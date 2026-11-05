@@ -49,7 +49,9 @@ def _safe_raw_metrics(content: str) -> dict[str, int]:
             "multi": 0,
             "blank": len([line for line in lines if not line.strip()]),
         }
-    result["duplicate_non_empty_lines"] = _duplicate_non_empty_lines(content)
+    duplicate_lines = _duplicate_line_numbers(content)
+    result["duplicate_non_empty_lines"] = len(duplicate_lines)
+    result["duplicate_lines"] = duplicate_lines
     return result
 
 
@@ -141,15 +143,15 @@ def _generic_signals(content: str) -> dict[str, Any]:
     }
 
 
-def _duplicate_non_empty_lines(content: str) -> int:
+def _duplicate_line_numbers(content: str) -> list[int]:
     seen: set[str] = set()
-    duplicates = 0
-    for line in content.splitlines():
+    duplicates: list[int] = []
+    for number, line in enumerate(content.splitlines(), start=1):
         normalized = line.strip()
         if not normalized or len(normalized) < 12:
             continue
         if normalized in seen:
-            duplicates += 1
+            duplicates.append(number)
         else:
             seen.add(normalized)
     return duplicates

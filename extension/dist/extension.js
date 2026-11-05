@@ -36,17 +36,72 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.activate = activate;
 exports.deactivate = deactivate;
 const vscode = __importStar(require("vscode"));
+const backendManager_1 = require("./backend/backendManager");
+const diagnostics_1 = require("./diagnostics");
+const statusBar_1 = require("./statusBar");
+let backendManager;
 function activate(context) {
-    const provider = new ReviewerViewProvider(context.extensionUri);
-    context.subscriptions.push(vscode.window.registerWebviewViewProvider(ReviewerViewProvider.viewType, provider), vscode.commands.registerCommand('aiSeniorReviewer.analyzeFile', () => provider.runAction('analyzeFile')), vscode.commands.registerCommand('aiSeniorReviewer.analyzeRepo', () => provider.runAction('analyzeRepo')), vscode.commands.registerCommand('aiSeniorReviewer.explainRepo', () => provider.runAction('explainRepo')));
+    backendManager = new backendManager_1.BackendManager(context.extensionPath, context.secrets);
+    const manager = backendManager;
+    const diagnostics = new diagnostics_1.ReviewDiagnostics();
+    const provider = new ReviewerViewProvider(context.extensionUri, backendManager, diagnostics);
+    const statusBar = new statusBar_1.BackendStatusBar(manager);
+    if (context.extensionMode === vscode.ExtensionMode.Development) {
+        // While developing (F5), warm the backend up immediately. Failures show in the
+        // status bar; the analysis commands still report them to the user.
+        manager.ensureRunning().catch(() => undefined);
+    }
+    else {
+        // Installed: only check whether a backend is already up; start it on first analysis.
+        manager.refreshStatus().catch(() => undefined);
+    }
+    context.subscriptions.push(diagnostics, statusBar, vscode.commands.registerCommand(statusBar_1.MENU_COMMAND, () => (0, statusBar_1.showBackendMenu)(manager)), vscode.window.registerWebviewViewProvider(ReviewerViewProvider.viewType, provider), vscode.commands.registerCommand('aiSeniorReviewer.analyzeFile', () => provider.runAction('analyzeFile')), vscode.commands.registerCommand('aiSeniorReviewer.analyzeRepo', () => provider.runAction('analyzeRepo')), vscode.commands.registerCommand('aiSeniorReviewer.explainRepo', () => provider.runAction('explainRepo')), vscode.commands.registerCommand('aiSeniorReviewer.setApiKey', () => setApiKey(context.secrets, manager)), vscode.commands.registerCommand('aiSeniorReviewer.clearApiKey', () => clearApiKey(context.secrets, manager)));
 }
-function deactivate() { }
+async function setApiKey(secrets, manager) {
+    const key = await vscode.window.showInputBox({
+        title: 'AI Senior Reviewer: Gemini API Key',
+        prompt: 'Paste your Gemini API key. It is stored encrypted in VS Code secret storage, not in a file.',
+        password: true,
+        ignoreFocusOut: true,
+        validateInput: (value) => (value.trim() ? undefined : 'The key cannot be empty.'),
+    });
+    if (key === undefined) {
+        return;
+    }
+    await secrets.store(backendManager_1.API_KEY_SECRET, key.trim());
+    await applyKeyChange(manager, 'Gemini API key saved.');
+}
+async function clearApiKey(secrets, manager) {
+    await secrets.delete(backendManager_1.API_KEY_SECRET);
+    await applyKeyChange(manager, 'Gemini API key removed from VS Code; the project .env file is used instead.');
+}
+async function applyKeyChange(manager, message) {
+    if (!manager.ownsProcess) {
+        vscode.window.showInformationMessage(`${message} It takes effect the next time the extension starts the backend.`);
+        return;
+    }
+    try {
+        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Restarting AI Senior Reviewer backend…' }, () => manager.restart());
+        vscode.window.showInformationMessage(`${message} The backend was restarted to use it.`);
+    }
+    catch (error) {
+        vscode.window.showErrorMessage(`AI Senior Reviewer: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+async function deactivate() {
+    await backendManager?.dispose();
+    backendManager = undefined;
+}
 class ReviewerViewProvider {
     extensionUri;
+    backend;
+    diagnostics;
     static viewType = 'aiSeniorReviewer.sidebar';
     view;
-    constructor(extensionUri) {
+    constructor(extensionUri, backend, diagnostics) {
         this.extensionUri = extensionUri;
+        this.backend = backend;
+        this.diagnostics = diagnostics;
     }
     resolveWebviewView(webviewView) {
         this.view = webviewView;
@@ -79,10 +134,19 @@ class ReviewerViewProvider {
         catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.post({ type: 'error', action, message });
-            vscode.window.showErrorMessage(`AI Senior Reviewer: ${message}`);
+            // An installed extension cannot find the backend project on its own; offer the setting.
+            const pathProblem = /backend project (path|folder)|virtual environment not found/.test(message);
+            const choice = await vscode.window.showErrorMessage(`AI Senior Reviewer: ${message}`, ...(pathProblem ? ['Open Settings'] : ['Show Logs']));
+            if (choice === 'Open Settings') {
+                await vscode.commands.executeCommand('workbench.action.openSettings', 'aiSeniorReviewer.backendProjectPath');
+            }
+            else if (choice === 'Show Logs') {
+                this.backend.showLogs();
+            }
         }
     }
     async execute(action) {
+        await this.backend.ensureRunning();
         const backendUrl = getBackendUrl();
         if (action === 'analyzeFile') {
             const editor = vscode.window.activeTextEditor;
@@ -90,13 +154,19 @@ class ReviewerViewProvider {
                 throw new Error('Open a file before running analysis.');
             }
             const document = editor.document;
+            const version = document.version;
             const workspaceRoot = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
-            return postJson(`${backendUrl}/analyze/file`, {
+            const result = await postJson(`${backendUrl}/analyze/file`, {
                 path: workspaceRoot ? vscode.workspace.asRelativePath(document.uri) : document.uri.fsPath,
                 language: document.languageId,
                 workspace_root: workspaceRoot,
                 content: document.getText(),
             });
+            // Skip squiggles if the file was edited while the analysis ran: the lines no longer match.
+            if (document.version === version) {
+                this.diagnostics.show(document, result);
+            }
+            return result;
         }
         const workspaceRoot = getWorkspaceRoot();
         const endpoint = action === 'analyzeRepo' ? '/analyze/repo' : '/explain/repo';
@@ -276,6 +346,8 @@ class ReviewerViewProvider {
         blocks.push('<div class="score"><span>Optimization Score</span><strong>' + escapeHtml(score) + '</strong></div>');
       }
       blocks.push(section('Score Breakdown', payload.optimization_score?.components));
+      blocks.push(section('Why This Score', scoreDeductions(payload)));
+      blocks.push(section('Not Checked', payload.optimization_score?.not_checked));
       blocks.push(section('Required Attention', requiredAttention(payload)));
       blocks.push(section('Complexity Hotspots', complexityHotspots(payload)));
       blocks.push(section('Security Findings', securityFindings(payload)));
@@ -298,6 +370,7 @@ class ReviewerViewProvider {
       }
       blocks.push(section('Summary', payload.ai_review?.executive_summary || payload.ai_review?.message || payload.architecture_explanation?.architecture_summary || payload.architecture_explanation?.message));
       blocks.push(section('Detected Issues', payload.ai_review?.detected_issues));
+      blocks.push(section('Rejected AI Claims (could not be matched to the code)', payload.ai_review?.rejected_issues, false));
       blocks.push(section('Warnings And Risks', payload.ai_review?.potential_risks || payload.ai_review?.failure_predictions || payload.architecture_explanation?.potential_risks));
       blocks.push(section('Suggested Improvements', payload.ai_review?.suggested_improvements || payload.ai_review?.maintainability_notes));
       blocks.push(section('Recommended Tests', payload.ai_review?.recommended_tests));
@@ -308,6 +381,20 @@ class ReviewerViewProvider {
       blocks.push(section('Static Analysis Details', payload.static_analysis || payload.dependency_summary || payload.optimization_score, false));
       blocks.push(section('Raw Response', payload, false));
       results.innerHTML = blocks.filter(Boolean).join('') || '<div class="empty">The backend returned no displayable review data.</div>';
+    }
+
+    function scoreDeductions(payload) {
+      const deductions = payload.optimization_score?.deductions;
+      if (!Array.isArray(deductions)) {
+        return undefined;
+      }
+      if (deductions.length === 0) {
+        return 'No points lost: the tools found nothing to deduct.';
+      }
+      return deductions.map((item) => (
+        '-' + item.points + '  ' + item.category + ' · ' +
+        (item.line ? 'line ' + item.line : 'whole file') + ' · ' + item.source + '\\n' + item.reason
+      ));
     }
 
     function requiredAttention(payload) {

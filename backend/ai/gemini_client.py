@@ -10,6 +10,7 @@ from backend.ai.prompts import (
     ARCHITECTURE_EXPLANATION_PROMPT,
     FILE_REVIEW_PROMPT,
     REPOSITORY_REVIEW_PROMPT,
+    number_lines,
 )
 
 try:
@@ -26,7 +27,7 @@ class GeminiClient:
     def __init__(self) -> None:
         self.api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         self.model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-        self.max_tokens = int(os.getenv("GEMINI_MAX_TOKENS", "3000"))
+        self.max_tokens = int(os.getenv("GEMINI_MAX_TOKENS", "8192"))
         self.client = genai.Client(api_key=self.api_key) if genai and self.api_key else None
 
     async def review_file(
@@ -42,7 +43,7 @@ class GeminiClient:
             language=language,
             score=json.dumps(score, indent=2),
             static_analysis=json.dumps(static_analysis, indent=2)[:12000],
-            content=content[:24000],
+            content=number_lines(content)[:24000],
         )
         return await self._complete_json(prompt, fallback_context="file review")
 
@@ -123,9 +124,12 @@ class GeminiClient:
                 "max_output_tokens": self.max_tokens,
                 "response_mime_type": "application/json",
             }
+        # Thinking tokens count against max_output_tokens on Gemini 2.5, which
+        # truncated the JSON and slowed replies; disable them for this task.
         return types.GenerateContentConfig(
             system_instruction=system_instruction,
             temperature=0.1,
             max_output_tokens=self.max_tokens,
             response_mime_type="application/json",
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
         )

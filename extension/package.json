@@ -2,7 +2,7 @@
   "name": "ai-senior-reviewer",
   "displayName": "AI Senior Reviewer",
   "description": "Read-only senior engineering review for files and repositories.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.92.0"
@@ -11,10 +11,7 @@
     "Other"
   ],
   "activationEvents": [
-    "onView:aiSeniorReviewer.sidebar",
-    "onCommand:aiSeniorReviewer.analyzeFile",
-    "onCommand:aiSeniorReviewer.analyzeRepo",
-    "onCommand:aiSeniorReviewer.explainRepo"
+    "onStartupFinished"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -25,6 +22,16 @@
           "type": "string",
           "default": "http://127.0.0.1:8787",
           "description": "Local FastAPI backend URL."
+        },
+        "aiSeniorReviewer.autoStartBackend": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the local backend automatically when an analysis is requested and it is not already running."
+        },
+        "aiSeniorReviewer.backendProjectPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the AI Senior CodeReviewer project root (contains backend/ and .venv/). Leave empty to use the folder above this extension."
         }
       }
     },
@@ -40,6 +47,14 @@
       {
         "command": "aiSeniorReviewer.explainRepo",
         "title": "AI Senior Reviewer: Explain Repository"
+      },
+      {
+        "command": "aiSeniorReviewer.setApiKey",
+        "title": "AI Senior Reviewer: Set Gemini API Key"
+      },
+      {
+        "command": "aiSeniorReviewer.clearApiKey",
+        "title": "AI Senior Reviewer: Clear Gemini API Key"
       }
     ],
     "viewsContainers": {
@@ -64,11 +79,14 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"test/*.test.js\"",
+    "package": "vsce package --skip-license --allow-missing-repository",
     "vscode:prepublish": "npm run compile"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/vscode": "^1.92.0",
+    "@vscode/vsce": "^4.1.0",
     "typescript": "^5.5.0"
   }
 }

@@ -68,7 +68,7 @@ class IgnoreMatcher:
                 patterns.extend(gitignore.read_text(encoding="utf-8").splitlines())
             except OSError:
                 pass
-        self.spec = pathspec.PathSpec.from_lines("gitwildmatch", patterns)
+        self.spec = pathspec.GitIgnoreSpec.from_lines(patterns)
 
     def ignored(self, path: Path) -> bool:
         try:

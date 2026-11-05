@@ -13,3 +13,6 @@ extension/out/
 .env
 *.log
 
+
+.review_cache.sqlite
+*.vsix

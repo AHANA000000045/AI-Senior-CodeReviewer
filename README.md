@@ -1,8 +1,8 @@
 # AI Senior Reviewer
 
-A production-minded VS Code extension plus FastAPI backend that reviews code like a senior engineer without ever modifying user code.
+A VS Code extension plus FastAPI backend that reviews code like a senior engineer without ever modifying user code.
 
-The extension sends the current file or workspace path to a local FastAPI service. The backend combines deterministic static analysis with AI reasoning to produce suggestions, warnings, architectural insights, failure predictions, and test recommendations.
+The extension sends the current file, or the workspace path, to a local FastAPI service. The backend combines static analysis tools with AI reasoning to produce a score, findings, architectural insights, failure predictions and test recommendations. Every lost point and every AI finding points to a real line of code.
 
 ## Safety Contract
 
@@ -14,95 +14,153 @@ AI Senior Reviewer is read-only by design.
 - Static analyzers run on file content or temporary copies.
 - Results are advisory: explanations, risks, recommendations, and tests.
 
+## Features
+
+- **Analyze Current File:** a score from 0 to 100. Every lost point shows its reason, line and tool (for example `-12 security · line 6 · bandit B307`). Each problem is counted once.
+- **Underlines in the editor:** findings appear on the exact lines and in the Problems panel.
+- **Checked AI findings:** each AI issue must cite a real line and quote its code. Issues are labelled **Confirmed by tool** or **AI suggestion**; claims that do not match the code are rejected.
+- **Honest N/A:** categories a tool could not measure (for example lint on a JavaScript file) show N/A with the reason, instead of a made-up number.
+- **Analyze Repository / Explain Repository:** architecture, risks and a smart file tree, skipping `node_modules`, `.venv` and other ignored folders.
+- **Automatic backend:** the extension starts the backend when needed. The **AI Reviewer** status bar item shows whether it is running.
+- **Caching:** repeat analyses of unchanged code return almost instantly.
+
+Language support: Python gets full analysis (Pylint, Bandit, Radon). Other languages get basic complexity and duplication checks plus the AI review.
+
 ## Project Layout
 
 ```text
 backend/
-  ai/
-  analyzers/
-  scoring/
-  utils/
-  main.py
+  ai/            AI clients, prompts, AI finding verification
+  analyzers/     Pylint, Bandit, Semgrep, Radon, repo tree, dependencies
+  scoring/       Score and deductions
+  utils/         File loading and ignore rules
+  cache.py       Local review cache
+  main.py        FastAPI app
+  schemas.py     Request/response formats and API version
 extension/
-  src/
-  package.json
-  tsconfig.json
-requirements.txt
+  src/           Extension code (backend manager, diagnostics, status bar)
+  test/          Extension tests
+tests/           Backend tests
+docs/            Development notes
 ```
 
-## Backend Setup
+## Setup
+
+Requires Python 3.10+ and Node.js 18+ (Node.js 21+ to run the extension tests). Developed and tested with Python 3.14 and Node.js 24.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-$env:AI_PROVIDER="gemini"
-$env:GEMINI_API_KEY="your-gemini-api-key"
-uvicorn backend.main:app --reload --host 127.0.0.1 --port 8787
-```
-
-Optional but recommended command-line analyzers are installed through `requirements.txt`: Semgrep, Pylint, Bandit, and Radon. If one is unavailable, the backend records a warning and continues.
-
-The default development provider is Gemini using `gemini-2.5-flash`, configurable with:
-
-```powershell
-$env:GEMINI_MODEL="gemini-2.5-flash"
-```
-
-For production Anthropic/Claude, switch the provider and set the Anthropic key:
-
-```powershell
-$env:AI_PROVIDER="anthropic"
-$env:ANTHROPIC_API_KEY="your-anthropic-api-key"
-$env:CLAUDE_MODEL="claude-sonnet-4-20250514"
-```
-
-You can also copy `.env.example` to `.env` for local development. `.env` is ignored by git and should never be committed.
-
-## Extension Setup
-
-```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 cd extension
 npm install
-npm run compile
 ```
 
-Open the `extension/` folder in VS Code and press `F5` to launch an Extension Development Host.
+On Windows, remove the `semgrep` line from `requirements.txt` first: Semgrep does not support Windows. The backend skips it and reports it under **Not Checked**.
 
-If you opened the repository root instead, use the debugger configuration **Run AI Senior Reviewer Extension** and press `F5`.
+Then set your Gemini API key in one of two ways:
 
-Do not run `extension/dist/extension.js` with `node`. VS Code provides the special `vscode` runtime module only inside the Extension Host, so plain Node will fail with `Cannot find module 'vscode'`.
+- **Recommended:** in VS Code, run **AI Senior Reviewer: Set Gemini API Key** from the Command Palette. The key is stored encrypted in VS Code and takes priority over `.env`.
+- **Alternative:** copy `.env.example` to `.env` and set `GEMINI_API_KEY`. `.env` is git-ignored and must never be committed.
 
-Commands:
+## Running During Development
+
+1. Open the `AI-Senior-CodeReviewer` folder in VS Code.
+2. Press **F5** (choose **Run AI Senior Reviewer Extension** if asked).
+3. A second VS Code window opens with the project loaded, and the backend starts automatically.
+4. Open a file and run **AI Senior Reviewer: Analyze Current File** (`Ctrl+Shift+P`).
+
+After code changes, press `Ctrl+Shift+F5` in the main window.
+
+Do not run `extension/dist/extension.js` with `node`. The `vscode` module only exists inside VS Code, so plain Node fails with `Cannot find module 'vscode'`.
+
+To run the backend on its own instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8787 --reload
+```
+
+The extension reuses a backend that is already running.
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for how the parts work and what is still open.
+
+## Commands
 
 - `AI Senior Reviewer: Analyze Current File`
 - `AI Senior Reviewer: Analyze Repository`
 - `AI Senior Reviewer: Explain Repository`
+- `AI Senior Reviewer: Set Gemini API Key`
+- `AI Senior Reviewer: Clear Gemini API Key`
 
-The sidebar is available in the Activity Bar under **AI Senior Reviewer**.
+The sidebar is in the Activity Bar under **AI Senior Reviewer**. Click **AI Reviewer** in the status bar to restart the backend, view its logs or set the API key.
+
+## Configuration
+
+### VS Code settings
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `aiSeniorReviewer.backendProjectPath` | empty | Project folder containing `backend/` and `.venv/`. Empty means the folder above `extension/`, which works during development. Set it when using an installed `.vsix`. |
+| `aiSeniorReviewer.autoStartBackend` | `true` | Start the backend automatically when needed. |
+| `aiSeniorReviewer.backendUrl` | `http://127.0.0.1:8787` | Backend address. A remote address is never started locally. |
+
+### Backend environment (`.env`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AI_PROVIDER` | `gemini` | `gemini` or `anthropic` |
+| `GEMINI_API_KEY` | none | Gemini key (the VS Code secret overrides it) |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model |
+| `ANTHROPIC_API_KEY` | none | Anthropic key, when `AI_PROVIDER=anthropic` |
+| `CLAUDE_MODEL` | `claude-sonnet-4-20250514` | Claude model |
+| `REVIEW_CACHE_PATH` | `.review_cache.sqlite` | Location of the review cache |
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest        # backend, from the project root
+cd extension; npm test                      # extension
+```
+
+Backend tests never call the AI provider. Extension tests start temporary backends on ports 8791–8799 and stop them afterwards.
+
+## Packaging
+
+```powershell
+cd extension
+npm run package
+```
+
+This creates `ai-senior-reviewer-<version>.vsix`. Install it with **Extensions → … → Install from VSIX**, then set `aiSeniorReviewer.backendProjectPath` to this project's folder.
 
 ## Troubleshooting
 
-If VS Code shows `AI Senior Reviewer: fetch failed`, the extension cannot reach the local FastAPI backend. Start it from the repository root:
+| Problem | What to do |
+|---|---|
+| The status bar shows an error | Hover over **AI Reviewer** for the reason, or click it and choose **Show backend logs**. |
+| "Configure the backend project path" | Set `aiSeniorReviewer.backendProjectPath` to this project's folder (the error offers **Open Settings**). |
+| "Python virtual environment not found" | Create `.venv` and install requirements (see Setup). |
+| "The running backend is a different version" | Restart the backend: click **AI Reviewer** → **Restart backend**, or stop the backend you started by hand. |
+| "Port 8787 is occupied by another service" | Another program uses the port. Free it, or change `aiSeniorReviewer.backendUrl`. |
+| Gemini `429 RESOURCE_EXHAUSTED` | The daily free-tier limit is used up. Wait for the reset or use a paid key. |
+| Gemini `503 UNAVAILABLE` | Google is busy. Try again shortly. |
+| F5 asks to debug Markdown | Pick the launch configuration in **Run and Debug** (`Ctrl+Shift+D`). |
 
-```powershell
-$env:AI_PROVIDER="gemini"
-$env:GEMINI_API_KEY="your-gemini-api-key"
-uvicorn backend.main:app --reload --host 127.0.0.1 --port 8787
-```
-
-Check that it is alive:
+Check the backend directly:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8787/health
 ```
 
-## API Routes
+## API
 
-- `GET /health`
-- `POST /analyze/file`
-- `POST /analyze/repo`
-- `POST /explain/repo`
+| Route | Purpose |
+|---|---|
+| `GET /health` | Service name, `api_version`, AI provider |
+| `POST /analyze/file` | Score, deductions, static analysis and checked AI review for one file |
+| `POST /analyze/repo` | Repository score, tree, dependencies, file summaries and AI review |
+| `POST /explain/repo` | Architecture explanation |
+
+Full request and response formats are at http://127.0.0.1:8787/docs while the backend runs.
 
 Example file analysis request:
 
@@ -124,25 +182,19 @@ Example repository request:
 }
 ```
 
-## MVP Phases
+## Privacy
 
-Phase 1 is implemented:
+The analyzed file's content and tool results are sent to the AI provider (Google Gemini by default). On the free tier Google may use this data, so do not analyze confidential code with a free key. Cached AI answers are stored locally in `.review_cache.sqlite`, which is git-ignored.
 
-- Analyze current file
-- Static optimization score
-- Improvement suggestions
-- Failure prediction
-- Test suggestions
+## Roadmap
 
-Phase 2 is implemented as a focused repository summary:
+Done: file and repository review, speed fixes and caching, automatic backend, evidence-based scoring, checked AI findings, editor underlines, status bar, secure API key storage, tests and `.vsix` packaging.
 
-- Smart repo tree
-- Dependency summary
-- Architecture explanation
-- Prioritized file summaries instead of blindly loading every file
+Next:
 
-Phase 3 placeholders are intentionally left out of the command surface:
-
-- Git diff analysis
-- PR review mode
-- CI/CD integration
+- Faster backend startup (currently about 15 seconds).
+- Retry on Gemini busy errors and cache cleanup.
+- Real testability score from test coverage.
+- ESLint for JavaScript/TypeScript.
+- Git diff review of changed lines only.
+- Later, by the server/DevOps team: hosted backend, login, Docker, CI/CD, Marketplace publishing.
